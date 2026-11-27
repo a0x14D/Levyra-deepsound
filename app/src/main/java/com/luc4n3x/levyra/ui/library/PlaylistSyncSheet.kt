@@ -116,18 +116,18 @@ internal fun PlaylistSyncSheet(
             )
 
             when {
-                state.signedOut -> SignedOutSyncContent(
-                    copy = copy,
-                    onSignIn = {
-                        controller.dismiss()
-                        onSignIn()
-                    }
-                )
                 state.linked != null -> LinkedSyncContent(
                     copy = copy,
                     state = state,
                     linked = state.linked,
                     controller = controller,
+                    onSignIn = {
+                        controller.dismiss()
+                        onSignIn()
+                    }
+                )
+                state.signedOut -> SignedOutSyncContent(
+                    copy = copy,
                     onSignIn = {
                         controller.dismiss()
                         onSignIn()

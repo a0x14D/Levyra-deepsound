@@ -108,6 +108,24 @@ class YoutubeMusicPlaylistSyncProtocolTest {
     }
 
     @Test
+    fun buildAddVideosPayloadEncodesActionAddVideoAndDedupeOption() {
+        val payload = YoutubeMusicAccountClient.buildAddVideosPayload(
+            playlistId = "VLPLabc123",
+            videoIds = listOf("vid1", "vid2")
+        )
+
+        assertEquals("PLabc123", payload.getString("playlistId"))
+        val actions = payload.getJSONArray("actions")
+        assertEquals(2, actions.length())
+        assertEquals("ACTION_ADD_VIDEO", actions.getJSONObject(0).getString("action"))
+        assertEquals("vid1", actions.getJSONObject(0).getString("addedVideoId"))
+        assertEquals("DEDUPE_OPTION_SKIP", actions.getJSONObject(0).getString("dedupeOption"))
+        assertEquals("ACTION_ADD_VIDEO", actions.getJSONObject(1).getString("action"))
+        assertEquals("vid2", actions.getJSONObject(1).getString("addedVideoId"))
+        assertEquals("DEDUPE_OPTION_SKIP", actions.getJSONObject(1).getString("dedupeOption"))
+    }
+
+    @Test
     fun buildRemoveVideosPayloadEncodesActionRemoveVideoAndSetVideoId() {
         val payload = YoutubeMusicAccountClient.buildRemoveVideosPayload(
             playlistId = "VLPLabc123",
@@ -244,6 +262,27 @@ class YoutubeMusicPlaylistSyncProtocolTest {
         assertEquals("vidMenu2222", page.items[1].videoId)
         assertEquals("setMenu2222", page.items[1].setVideoId)
         assertEquals("Fallback Song", page.items[1].track.title)
+    }
+
+    @Test
+    fun playlistSyncSummaryTracksSkippedAlbumRemovals() {
+        val defaultSummary = PlaylistSyncSummary()
+        assertEquals(0, defaultSummary.skippedAlbumRemovals)
+        assertEquals(0, defaultSummary.albumOnlySkippedCount)
+
+        val customSummary = PlaylistSyncSummary(
+            addedLocally = 1,
+            removedLocally = 2,
+            skippedAlbumRemovals = 3
+        )
+        assertEquals(3, customSummary.skippedAlbumRemovals)
+        assertEquals(3, customSummary.albumOnlySkippedCount)
+
+        val aliasSummary = PlaylistSyncSummary(
+            albumOnlySkippedCount = 4
+        )
+        assertEquals(4, aliasSummary.skippedAlbumRemovals)
+        assertEquals(4, aliasSummary.albumOnlySkippedCount)
     }
 
     private fun columnWithText(text: String): JSONObject = JSONObject().put(

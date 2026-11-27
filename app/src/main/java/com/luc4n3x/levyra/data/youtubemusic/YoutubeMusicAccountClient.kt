@@ -45,35 +45,39 @@ internal class YoutubeMusicAccountClient {
         return extractCreatedPlaylistId(root) ?: throw YoutubeMusicProtocolException()
     }
 
-    suspend fun addToPlaylist(session: YoutubeMusicSession, playlistId: String, videoIds: List<String>) {
+    suspend fun addToPlaylist(session: YoutubeMusicSession, playlistId: String, videoIds: List<String>): List<String> {
         val valid = videoIds.map(String::trim).filter(String::isNotBlank)
-        if (valid.isEmpty()) return
+        if (valid.isEmpty()) return emptyList()
+        val rejected = mutableListOf<String>()
         valid.chunked(EDIT_BATCH_SIZE).forEach { batch ->
-            addVideoBatchWithFallback(session, playlistId, batch)
+            rejected += addVideoBatchWithFallback(session, playlistId, batch)
         }
+        return rejected
     }
 
     private suspend fun addVideoBatchWithFallback(
         session: YoutubeMusicSession,
         playlistId: String,
         videoIds: List<String>
-    ) {
-        if (videoIds.isEmpty()) return
+    ): List<String> {
+        if (videoIds.isEmpty()) return emptyList()
         try {
             editPlaylist(session, buildAddVideosPayload(playlistId, videoIds))
+            return emptyList()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             Timber.w(error, "Batch add failed for %d videos to playlist %s, falling back to sub-batches", videoIds.size, playlistId)
             if (videoIds.size > 1) {
                 val half = videoIds.size / 2
-                addVideoBatchWithFallback(session, playlistId, videoIds.subList(0, half))
-                addVideoBatchWithFallback(session, playlistId, videoIds.subList(half, videoIds.size))
+                val rejectedLeft = addVideoBatchWithFallback(session, playlistId, videoIds.subList(0, half))
+                val rejectedRight = addVideoBatchWithFallback(session, playlistId, videoIds.subList(half, videoIds.size))
+                return rejectedLeft + rejectedRight
             } else {
                 Timber.w(error, "Single video %s could not be added to playlist %s", videoIds.first(), playlistId)
-                if (error is YoutubeMusicSessionExpired || error is YoutubeMusicPlaylistNotFoundException || error is IOException) {
-                    throw error
-                }
+                if (error is YoutubeMusicSessionExpired || error is YoutubeMusicPlaylistNotFoundException) throw error
+                if (error !is YoutubeMusicProtocolException && error is IOException) throw error
+                return videoIds
             }
         }
     }
@@ -82,35 +86,39 @@ internal class YoutubeMusicAccountClient {
         session: YoutubeMusicSession,
         playlistId: String,
         items: List<RemotePlaylistRemoval>
-    ) {
+    ): List<RemotePlaylistRemoval> {
         val valid = items.filter { it.videoId.isNotBlank() && it.setVideoId.isNotBlank() }
-        if (valid.isEmpty()) return
+        if (valid.isEmpty()) return emptyList()
+        val rejected = mutableListOf<RemotePlaylistRemoval>()
         valid.chunked(EDIT_BATCH_SIZE).forEach { batch ->
-            removeVideoBatchWithFallback(session, playlistId, batch)
+            rejected += removeVideoBatchWithFallback(session, playlistId, batch)
         }
+        return rejected
     }
 
     private suspend fun removeVideoBatchWithFallback(
         session: YoutubeMusicSession,
         playlistId: String,
         items: List<RemotePlaylistRemoval>
-    ) {
-        if (items.isEmpty()) return
+    ): List<RemotePlaylistRemoval> {
+        if (items.isEmpty()) return emptyList()
         try {
             editPlaylist(session, buildRemoveVideosPayload(playlistId, items))
+            return emptyList()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             Timber.w(error, "Batch removal failed for %d items from playlist %s, falling back to sub-batches", items.size, playlistId)
             if (items.size > 1) {
                 val half = items.size / 2
-                removeVideoBatchWithFallback(session, playlistId, items.subList(0, half))
-                removeVideoBatchWithFallback(session, playlistId, items.subList(half, items.size))
+                val rejectedLeft = removeVideoBatchWithFallback(session, playlistId, items.subList(0, half))
+                val rejectedRight = removeVideoBatchWithFallback(session, playlistId, items.subList(half, items.size))
+                return rejectedLeft + rejectedRight
             } else {
                 Timber.w(error, "Single item %s could not be removed from playlist %s", items.first(), playlistId)
-                if (error is YoutubeMusicSessionExpired || error is YoutubeMusicPlaylistNotFoundException || error is IOException) {
-                    throw error
-                }
+                if (error is YoutubeMusicSessionExpired || error is YoutubeMusicPlaylistNotFoundException) throw error
+                if (error !is YoutubeMusicProtocolException && error is IOException) throw error
+                return items
             }
         }
     }
@@ -289,6 +297,7 @@ internal class YoutubeMusicAccountClient {
                     JSONObject()
                         .put("action", "ACTION_ADD_VIDEO")
                         .put("addedVideoId", videoId)
+                        .put("dedupeOption", "DEDUPE_OPTION_SKIP")
                 )
             }
             return youtubeMusicContextPayload("en")

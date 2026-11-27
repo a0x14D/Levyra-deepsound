@@ -26,8 +26,8 @@ class LevyraDatabaseMigration31To32Test {
     fun migrate31To32CreatesPlaylistSyncTableWithCascadeDelete() {
         helper.createDatabase(TEST_DB, 31).use { db ->
             db.execSQL(
-                "INSERT INTO playlists (id, name, coverUrl, coverMode, createdAt) " +
-                    "VALUES ('pl-1', 'Favorites Mix', '', 'AUTOMATIC', 1000)"
+                "INSERT INTO playlists (id, name, coverUrl, coverMode, createdAt, updatedAt) " +
+                    "VALUES ('pl-1', 'Favorites Mix', '', 'AUTOMATIC', 1000, 1000)"
             )
         }
 

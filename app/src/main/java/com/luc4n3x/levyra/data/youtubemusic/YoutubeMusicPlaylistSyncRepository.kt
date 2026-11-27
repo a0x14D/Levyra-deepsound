@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
@@ -52,7 +53,9 @@ data class PlaylistSyncSummary(
     val removedRemotely: Int = 0,
     val renamedLocally: Boolean = false,
     val renamedRemotely: Boolean = false,
-    val unmatchedCount: Int = 0
+    val unmatchedCount: Int = 0,
+    val skippedAlbumRemovals: Int = 0,
+    val albumOnlySkippedCount: Int = skippedAlbumRemovals
 )
 
 sealed interface PlaylistSyncOutcome {
@@ -88,6 +91,24 @@ internal class YoutubeMusicPlaylistSyncRepository(
 
     private fun remoteLockFor(canonicalRemoteId: String): Mutex = synchronized(remoteLocks) {
         remoteLocks.getOrPut(canonicalRemoteId) { Mutex() }
+    }
+
+    private fun removeLock(playlistId: String) {
+        synchronized(locks) {
+            val mutex = locks[playlistId]
+            if (mutex != null && !mutex.isLocked) {
+                locks.remove(playlistId)
+            }
+        }
+    }
+
+    private fun removeRemoteLock(canonicalRemoteId: String) {
+        synchronized(remoteLocks) {
+            val mutex = remoteLocks[canonicalRemoteId]
+            if (mutex != null && !mutex.isLocked) {
+                remoteLocks.remove(canonicalRemoteId)
+            }
+        }
     }
 
     suspend fun ownedRemotePlaylists(language: String): List<YoutubeMusicLibraryEntry> = withContext(Dispatchers.IO) {
@@ -290,9 +311,25 @@ internal class YoutubeMusicPlaylistSyncRepository(
     }
 
     suspend fun unlink(playlistId: String) = withContext(Dispatchers.IO) {
-        lockFor(playlistId).withLock {
+        awaitSyncCompletion(playlistId)
+        val canonicalRemoteId = lockFor(playlistId).withLock {
+            val entity = syncDao.get(playlistId)
+            val remoteId = entity?.remotePlaylistId?.let(::canonicalYoutubePlaylistId)
             syncDao.delete(playlistId)
+            removeLock(playlistId)
+            if (remoteId != null) {
+                removeRemoteLock(remoteId)
+            }
+            remoteId
         }
+        removeLock(playlistId)
+        if (canonicalRemoteId != null) {
+            removeRemoteLock(canonicalRemoteId)
+        }
+    }
+
+    private suspend fun awaitSyncCompletion(playlistId: String) {
+        _activeSyncIds.first { playlistId !in it }
     }
 
     private suspend fun syncUnlocked(
@@ -439,7 +476,8 @@ internal class YoutubeMusicPlaylistSyncRepository(
                         removedRemotely = plan.remoteItemsToRemove.size,
                         renamedLocally = plan.renameLocalTitle != null,
                         renamedRemotely = plan.renameRemoteTitle != null,
-                        unmatchedCount = plan.unmatchedLocalCount
+                        unmatchedCount = plan.unmatchedLocalCount,
+                        skippedAlbumRemovals = plan.localTrackIdsToRemove.count { it !in directTrackIds }
                     )
                 )
             }
